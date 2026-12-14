@@ -1,0 +1,6 @@
+{
+  "name": "Optix Raw",
+  "description": "Pro Camera2 RAW DNG and 10-bit HEVC Log cinema camera with full manual sensor controls and focus peaking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
