@@ -10,7 +10,7 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
     <uses-feature
-        android:name="android.hardware.camera.raw"
+        android:name="android.hardware.camera.capability.raw"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.camera.level.full"
@@ -25,13 +25,13 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>

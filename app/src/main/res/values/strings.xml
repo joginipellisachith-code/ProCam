@@ -3,6 +3,7 @@
     <string name="mode_photo_raw">RAW PHOTO</string>
     <string name="mode_video_pro">PRO VIDEO</string>
     <string name="label_flat_log">FLAT LOG</string>
+    <string name="label_hq_hdr">HQ HDR</string>
     <string name="label_hq_clarity">HQ CLARITY</string>
     <string name="label_nr_clean">NR CLEAN</string>
     <string name="label_nr_min">NR MIN</string>
@@ -13,6 +14,11 @@
     <string name="label_ois_on">OIS</string>
     <string name="label_raw_dng">DNG+JPG</string>
     <string name="label_jpg_only">JPG 100</string>
+    <string name="label_format_jpeg">JPEG</string>
+    <string name="label_format_heic_10bit">10-Bit HEIC</string>
+    <string name="label_format_raw_jpeg">RAW + JPEG</string>
+    <string name="label_nr_off">NR OFF</string>
+    <string name="label_nr_hlg10">LINEAR • S-CURVE</string>
     <string name="label_peaking">PEAK</string>
     <string name="label_auto">AUTO</string>
     <string name="label_manual">MAN</string>

@@ -1,9 +1,12 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -83,20 +86,26 @@ fun ManualControlsPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Expandable Precision Slider Drawer
+        // Expandable Precision Slider Drawer (Liquid Spring Rise)
         AnimatedVisibility(
             visible = activeTab != null,
-            enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
-            exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom)
+            enter = fadeIn() +
+                expandVertically(animationSpec = LiquidSprings.fluidIntSize, expandFrom = Alignment.Bottom) +
+                scaleIn(initialScale = 0.94f, animationSpec = LiquidSprings.bouncyFloat),
+            exit = fadeOut() +
+                shrinkVertically(animationSpec = LiquidSprings.fluidIntSize, shrinkTowards = Alignment.Bottom) +
+                scaleOut(targetScale = 0.95f)
         ) {
             if (activeTab != null) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = HudGlass,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                androidx.compose.foundation.layout.Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
+                        .liquidGlass(
+                            shape = RoundedCornerShape(18.dp),
+                            accentColor = PrecisionAmber,
+                            isActive = false
+                        )
                 ) {
                     when (activeTab) {
                         ManualControlTab.SHUTTER -> ShutterSliderDrawer(
@@ -131,14 +140,17 @@ fun ManualControlsPanel(
             }
         }
 
-        // 4-Parameter Telemetry Selector Bar
+        // 4-Parameter Telemetry Selector Bar (Liquid Frosted Capsule)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(HudGlass)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .liquidGlass(
+                    shape = RoundedCornerShape(16.dp),
+                    accentColor = PrecisionAmber,
+                    isActive = hasAnyManual
+                )
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -218,20 +230,26 @@ private fun ManualParamCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg = when {
-        isSelected -> PrecisionAmberContainer
-        else -> androidx.compose.ui.graphics.Color.Transparent
-    }
-    val valueColor = when {
-        isSelected || isManual -> PrecisionAmber
-        else -> MaterialTheme.colorScheme.onSurface
-    }
+    val bg by animateColorAsState(
+        targetValue = if (isSelected) PrecisionAmberContainer else androidx.compose.ui.graphics.Color.Transparent,
+        animationSpec = LiquidSprings.fluidColor,
+        label = "manual_cell_bg_$testTag"
+    )
+    val valueColor by animateColorAsState(
+        targetValue = if (isSelected || isManual) PrecisionAmber else MaterialTheme.colorScheme.onSurface,
+        animationSpec = LiquidSprings.fluidColor,
+        label = "manual_cell_fg_$testTag"
+    )
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(11.dp))
             .background(bg)
-            .clickable(onClick = onClick)
+            .liquidClickable(
+                pressedScale = 0.92f,
+                rippleColor = PrecisionAmber,
+                onClick = onClick
+            )
             .padding(vertical = 8.dp, horizontal = 4.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -264,7 +282,7 @@ private fun ShutterSliderDrawer(
     val maxNs = if (settings.mode == CaptureMode.VIDEO_PRO) {
         minOf(capabilities.exposureTimeRangeNs.upper, 33_333_333L).coerceAtLeast(minNs + 10_000L)
     } else {
-        minOf(capabilities.exposureTimeRangeNs.upper, 1_000_000_000L).coerceAtLeast(minNs + 10_000L)
+        minOf(capabilities.exposureTimeRangeNs.upper, 4_000_000_000L).coerceAtLeast(minNs + 10_000L)
     }
     val activeNs = if (settings.shutterAuto) telemetry.exposureTimeNs else settings.shutterSpeedNs
     val externalPos = ColorAndTonemapUtils.exposureNsToSlider(activeNs, minNs, maxNs)
@@ -308,13 +326,23 @@ private fun ShutterSliderDrawer(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val presets = listOf(
-                "1/2000" to 500_000L,
-                "1/500" to 2_000_000L,
-                "1/120" to 8_333_333L,
-                "1/60" to 16_666_667L,
-                "1/30" to 33_333_333L
-            )
+            val presets = if (settings.mode == CaptureMode.VIDEO_PRO) {
+                listOf(
+                    "1/2000" to 500_000L,
+                    "1/500" to 2_000_000L,
+                    "1/120" to 8_333_333L,
+                    "1/60" to 16_666_667L,
+                    "1/30" to 33_333_333L
+                )
+            } else {
+                listOf(
+                    "1/1000" to 1_000_000L,
+                    "1/250" to 4_000_000L,
+                    "1/60" to 16_666_667L,
+                    "1/30" to 33_333_333L,
+                    "1/10" to 100_000_000L
+                )
+            }
             presets.forEach { (label, ns) ->
                 if (ns in minNs..maxNs) {
                     PresetChip(
@@ -613,13 +641,19 @@ private fun AutoTogglePill(
     tag: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (isAuto) PrecisionAmberContainer else SlateElevated,
-        border = BorderStroke(1.dp, if (isAuto) PrecisionAmber else HairlineBorder),
+    androidx.compose.foundation.layout.Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .liquidGlass(
+                shape = RoundedCornerShape(10.dp),
+                baseColor = if (isAuto) PrecisionAmberContainer else SlateElevated,
+                accentColor = PrecisionAmber,
+                isActive = isAuto
+            )
+            .liquidClickable(
+                pressedScale = 0.91f,
+                rippleColor = PrecisionAmber,
+                onClick = onClick
+            )
             .testTag(tag)
     ) {
         Text(
@@ -638,13 +672,19 @@ private fun PresetChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) PrecisionAmberContainer else SlateElevated,
-        border = BorderStroke(1.dp, if (selected) PrecisionAmber else HairlineBorder),
+    androidx.compose.foundation.layout.Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .liquidGlass(
+                shape = RoundedCornerShape(10.dp),
+                baseColor = if (selected) PrecisionAmberContainer else SlateElevated,
+                accentColor = PrecisionAmber,
+                isActive = selected
+            )
+            .liquidClickable(
+                pressedScale = 0.91f,
+                rippleColor = PrecisionAmber,
+                onClick = onClick
+            )
     ) {
         BoxCenteredText(
             text = label,

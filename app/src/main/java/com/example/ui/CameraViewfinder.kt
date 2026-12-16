@@ -5,6 +5,7 @@ import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.util.Size
 import android.view.TextureView
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -17,10 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -70,10 +73,23 @@ fun CameraViewfinder(
     var lastTransformKey by remember { mutableStateOf<String?>(null) }
 
     val flashAlpha by animateFloatAsState(
-        targetValue = if (isCapturingStill) 0.55f else 0f,
-        animationSpec = tween(durationMillis = 100),
+        targetValue = if (isCapturingStill) 0.48f else 0f,
+        animationSpec = tween(durationMillis = 120),
         label = "shutter_flash"
     )
+    val safeAspect = targetAspectPortrait.coerceIn(0.45f, 1.0f)
+
+    // Elastic liquid droplet reticle bloom & expanding focus ripple
+    val reticleScale = remember { Animatable(1f) }
+    val rippleProgress = remember { Animatable(1f) }
+    LaunchedEffect(focusTapPoint) {
+        if (focusTapPoint != null) {
+            reticleScale.snapTo(1.55f)
+            rippleProgress.snapTo(0f)
+            launch { reticleScale.animateTo(1.0f, animationSpec = LiquidSprings.bouncyFloat) }
+            launch { rippleProgress.animateTo(1.0f, animationSpec = tween(durationMillis = 520)) }
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -81,7 +97,6 @@ fun CameraViewfinder(
             .background(VoidBlack),
         contentAlignment = Alignment.Center
     ) {
-        val safeAspect = targetAspectPortrait.coerceIn(0.45f, 1.0f)
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else safeAspect
         val fittedWidth = if (containerAspect > safeAspect) maxHeight * safeAspect else maxWidth
         val fittedHeight = if (containerAspect > safeAspect) maxHeight else maxWidth / safeAspect
@@ -204,19 +219,33 @@ fun CameraViewfinder(
                 if (focusTapPoint != null) {
                     val fx = focusTapPoint.first * w
                     val fy = focusTapPoint.second * h
-                    val r = 28.dp.toPx()
+                    val r = 28.dp.toPx() * reticleScale.value
                     val reticleColor = PrecisionAmber
-                    drawRect(
+
+                    // Expanding translucent liquid focus ripple wave
+                    val rp = rippleProgress.value
+                    if (rp < 0.99f) {
+                        val rippleR = 24.dp.toPx() + rp * 42.dp.toPx()
+                        drawCircle(
+                            color = reticleColor.copy(alpha = (1f - rp) * 0.45f),
+                            radius = rippleR,
+                            center = Offset(fx, fy),
+                            style = Stroke(width = (2.2.dp * (1f - rp * 0.6f)).toPx())
+                        )
+                    }
+
+                    drawRoundRect(
                         color = reticleColor,
                         topLeft = Offset(fx - r, fy - r),
                         size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
-                        style = Stroke(width = 1.6.dp.toPx())
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                        style = Stroke(width = 1.8.dp.toPx())
                     )
                     val tick = 7.dp.toPx()
-                    drawLine(reticleColor, Offset(fx, fy - r), Offset(fx, fy - r + tick), 1.6.dp.toPx())
-                    drawLine(reticleColor, Offset(fx, fy + r), Offset(fx, fy + r - tick), 1.6.dp.toPx())
-                    drawLine(reticleColor, Offset(fx - r, fy), Offset(fx - r + tick, fy), 1.6.dp.toPx())
-                    drawLine(reticleColor, Offset(fx + r, fy), Offset(fx + r - tick, fy), 1.6.dp.toPx())
+                    drawLine(reticleColor, Offset(fx, fy - r), Offset(fx, fy - r + tick), 1.8.dp.toPx())
+                    drawLine(reticleColor, Offset(fx, fy + r), Offset(fx, fy + r - tick), 1.8.dp.toPx())
+                    drawLine(reticleColor, Offset(fx - r, fy), Offset(fx - r + tick, fy), 1.8.dp.toPx())
+                    drawLine(reticleColor, Offset(fx + r, fy), Offset(fx + r - tick, fy), 1.8.dp.toPx())
                 }
             }
 

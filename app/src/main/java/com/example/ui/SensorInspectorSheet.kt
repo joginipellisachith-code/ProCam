@@ -100,7 +100,11 @@ fun SensorInspectorSheet(
                 CapabilityStatusBadge("LOG CURVE", capabilities.supportsTonemapContrastCurve)
                 CapabilityStatusBadge("HEVC 10-BIT", capabilities.supportsHevcMain10)
                 CapabilityStatusBadge("4K 60FPS", capabilities.supports4k60)
+                CapabilityStatusBadge("10-BIT HDR", capabilities.supportsDynamicRangeTenBit)
+                CapabilityStatusBadge("P010 STILL", capabilities.supportsP010Still)
                 CapabilityStatusBadge("HLG10 STREAM", capabilities.supportsHlg10Stream)
+                CapabilityStatusBadge("EXTENSION HDR", capabilities.supportsExtensionHdr)
+                CapabilityStatusBadge("DISPLAY P3", capabilities.supportsDisplayP3ColorSpace)
             }
 
             HorizontalDivider(color = HairlineBorder)
@@ -108,6 +112,10 @@ fun SensorInspectorSheet(
             // Sensor Spec Rows
             SpecRow("RAW DNG Output", "${capabilities.rawSize.width} × ${capabilities.rawSize.height}")
             SpecRow("JPEG (Q=100) Output", "${capabilities.jpegSize.width} × ${capabilities.jpegSize.height}")
+            SpecRow(
+                "10-Bit HEIC Output",
+                "${capabilities.heicSize.width} × ${capabilities.heicSize.height} (${capabilities.heicPipeline.label})"
+            )
             SpecRow(
                 "4K UHD Video",
                 "${capabilities.video4kSize.width} × ${capabilities.video4kSize.height} @ ${if (capabilities.supports4k60) "30 / 60fps" else "30fps"}"

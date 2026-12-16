@@ -106,7 +106,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
     }
 
     private fun openCameraIfReady(texture: SurfaceTexture) {
-        camera2Manager.updateSettings(_uiState.value.settings)
+        camera2Manager.syncSettingsQuietly(_uiState.value.settings)
         camera2Manager.openCamera(texture)
     }
 
@@ -124,33 +124,85 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
         updateSettings { it.copy(oisEnabled = !it.oisEnabled) }
     }
 
-    fun toggleRawDng() {
-        if (_uiState.value.isCapturingStill) return
-        if (!_uiState.value.capabilities.supportsRawSensor) {
+    fun selectPhotoFormat(format: PhotoFormat) {
+        val state = _uiState.value
+        if (state.isCapturingStill || state.isRecordingVideo || camera2Manager.isVideoBusy()) return
+        val caps = state.capabilities
+        if (format == PhotoFormat.RAW_JPEG && !caps.supportsRawSensor) {
             showBanner("RAW_SENSOR unavailable on this lens")
             return
         }
-        updateSettings { it.copy(rawDngEnabled = !it.rawDngEnabled) }
+        if (format == PhotoFormat.HEIC_10BIT && caps.heicPipeline == HeicCapturePipeline.NONE) {
+            showBanner("HEIC encoding requires Android 9+ hardware encoder")
+            return
+        }
+        updateSettings {
+            it.copy(
+                photoFormat = format,
+                rawDngEnabled = format == PhotoFormat.RAW_JPEG
+            )
+        }
+        val msg = when (format) {
+            PhotoFormat.JPEG -> "JPEG Q=100 (${caps.jpegSize.width}×${caps.jpegSize.height})"
+            PhotoFormat.HEIC_10BIT -> when (caps.heicPipeline) {
+                HeicCapturePipeline.P010_HLG10 ->
+                    "10-Bit P010 HDR (${caps.heicSize.width}×${caps.heicSize.height}) • Linear Grade + S-Curve"
+                else ->
+                    "10-Bit HEIC HDR (${caps.heicSize.width}×${caps.heicSize.height}) • Linear Grade + S-Curve"
+            }
+            PhotoFormat.RAW_JPEG -> "RAW 12-Bit DNG + JPEG Q=100 (${caps.rawSize.width}×${caps.rawSize.height}) • NR/Edge OFF"
+        }
+        showBanner(msg)
+    }
+
+    fun togglePhotoDenoise() {
+        val state = _uiState.value
+        if (state.isCapturingStill) return
+        if (state.capabilities.isFrontFacing) {
+            showBanner("Front camera keeps Clean NR locked ON")
+            return
+        }
+        if (state.settings.photoFormat == PhotoFormat.HEIC_10BIT) {
+            showBanner("Direct Per-Pixel Linear Grading + S-Curve active for 10-Bit HEIC")
+            return
+        }
+        if (state.settings.photoFormat == PhotoFormat.RAW_JPEG) {
+            showBanner("RAW + JPEG keeps NR OFF for true sensor micro-contrast")
+            return
+        }
+        val next = !state.settings.photoCleanDenoiseEnabled
+        updateSettings { it.copy(photoCleanDenoiseEnabled = next) }
+        showBanner(if (next) "JPEG Denoise CLEAN (ISP NR HQ)" else "JPEG Denoise OFF (Purist Clarity)")
+    }
+
+    fun toggleRawDng() {
+        val nextFormat = if (_uiState.value.settings.photoFormat == PhotoFormat.RAW_JPEG) {
+            PhotoFormat.JPEG
+        } else {
+            PhotoFormat.RAW_JPEG
+        }
+        selectPhotoFormat(nextFormat)
     }
 
     fun toggleFlatLogProfile() {
         if (_uiState.value.isRecordingVideo || camera2Manager.isVideoBusy()) {
-            showBanner("Stop recording to switch Flat / Log profile")
-            return
-        }
-        if (!_uiState.value.capabilities.supportsTonemapContrastCurve) {
-            showBanner("Contrast curve tonemapping unsupported on this sensor")
+            showBanner("Stop recording to switch HQ HDR / Flat Log profile")
             return
         }
         val next = !_uiState.value.settings.flatLogEnabled
+        if (next && !_uiState.value.capabilities.supportsTonemapContrastCurve) {
+            showBanner("Contrast curve tonemapping unsupported on this sensor")
+            return
+        }
         updateSettings { it.copy(flatLogEnabled = next) }
         val cleanNr = _uiState.value.settings.videoCleanDenoiseEnabled || _uiState.value.capabilities.isFrontFacing
         showBanner(
             if (next) {
-                if (cleanNr) "Flat / Log Profile ON (Clean Temporal NR • Edge OFF)"
-                else "Flat / Log Profile ON (NR Minimal • Edge OFF)"
+                if (cleanNr) "FLAT LOG ON (10-Bit HEVC • Flat Curve • Clean NR)"
+                else "FLAT LOG ON (10-Bit HEVC • Flat Curve • NR Min)"
             } else {
-                "HQ Clarity Profile ON (NR HQ • Edge HQ)"
+                if (cleanNr) "HQ HDR ON (10-Bit HEVC • Native ISP HDR • Clean NR)"
+                else "HQ HDR ON (10-Bit HEVC • Native ISP HDR • NR Min)"
             }
         )
     }
@@ -163,8 +215,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
         val next = !_uiState.value.settings.videoCleanDenoiseEnabled
         updateSettings { it.copy(videoCleanDenoiseEnabled = next) }
         showBanner(
-            if (next) "Video Denoise CLEAN (3D Temporal NR ON)"
-            else "Video Denoise MINIMAL (Purist Grading Mode)"
+            if (next) "Video Denoise CLEAN (Night / Low-Light NR HQ)"
+            else "Video Denoise MINIMAL (Daylight Crisp)"
         )
     }
 
@@ -445,11 +497,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
             } else {
                 state.settings.videoFrameRate
             }
+            val safePhotoFormat = when {
+                state.settings.photoFormat == PhotoFormat.RAW_JPEG && !capabilities.supportsRawSensor ->
+                    PhotoFormat.JPEG
+                state.settings.photoFormat == PhotoFormat.HEIC_10BIT &&
+                    capabilities.heicPipeline == HeicCapturePipeline.NONE ->
+                    PhotoFormat.JPEG
+                else -> state.settings.photoFormat
+            }
             val nextSettings = state.settings.copy(
                 iso = clampedIso,
                 shutterSpeedNs = clampedExp,
                 focusDistanceDiopters = clampedFocus,
-                videoFrameRate = safeFps
+                videoFrameRate = safeFps,
+                photoFormat = safePhotoFormat,
+                rawDngEnabled = safePhotoFormat == PhotoFormat.RAW_JPEG
             )
             adjustedSettings = nextSettings
             state.copy(
@@ -457,7 +519,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
                 settings = nextSettings
             )
         }
-        adjustedSettings?.let { camera2Manager.updateSettings(it) }
+        adjustedSettings?.let { camera2Manager.syncSettingsQuietly(it) }
     }
 
     override fun onCameraOpened(previewSize: Size) {
@@ -482,6 +544,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application),
 
     override fun onStillCaptureStarted() {
         _uiState.update { it.copy(isCapturingStill = true) }
+    }
+
+    override fun onStillCaptureShutterUnlocked() {
+        _uiState.update { it.copy(isCapturingStill = false) }
     }
 
     override fun onStillCaptureCompleted(item: CapturedMediaItem?, message: String) {

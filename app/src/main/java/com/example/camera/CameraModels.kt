@@ -10,6 +10,23 @@ enum class CaptureMode {
     VIDEO_PRO
 }
 
+enum class PhotoFormat(
+    val shortLabel: String,
+    val detailLabel: String
+) {
+    JPEG("JPEG", "JPEG Q=100"),
+    HEIC_10BIT("10-Bit HEIC", "10-Bit HDR HEIC (HLG10)"),
+    RAW_JPEG("RAW + JPEG", "12-Bit RAW DNG + JPEG Q=100")
+}
+
+enum class HeicCapturePipeline(val label: String) {
+    EXTENSION_HDR("Vendor HDR Extension (10-Bit HEIC)"),
+    P010_HLG10("10-Bit P010 HLG10 + Mertens HDR"),
+    HAL_HEIC_8BIT("8-Bit HAL HEIC"),
+    YUV420_HEIC_8BIT("8-Bit YUV + Mertens HDR"),
+    NONE("Unavailable")
+}
+
 enum class VideoResolution(
     val shortLabel: String,
     val detailLabel: String,
@@ -83,19 +100,31 @@ data class SensorCapabilities(
     val supportsTonemapContrastCurve: Boolean = false,
     val maxTonemapCurvePoints: Int = 64,
     val supportsHevcMain10: Boolean = false,
+    val supportsDynamicRangeTenBit: Boolean = false,
     val supportsHlg10Stream: Boolean = false,
+    val supportsP010Still: Boolean = false,
+    val supportsHalHeic: Boolean = false,
+    val supportsExtensionHdr: Boolean = false,
+    val supportsDisplayP3ColorSpace: Boolean = false,
+    val heicPipeline: HeicCapturePipeline = HeicCapturePipeline.NONE,
     val supports4k60: Boolean = false,
     val maxHevcBitrateMbps: Int = 120,
     val rawSize: Size = Size(4096, 3072),
     val jpegSize: Size = Size(4096, 3072),
+    val heicSize: Size = Size(4096, 3072),
     val video4kSize: Size = Size(3840, 2160),
     val videoOpenGateSize: Size = Size(4096, 3072),
     val exposureTimeRangeNs: Range<Long> = Range(100_000L, 500_000_000L),
     val isoRange: Range<Int> = Range(50, 6400),
+    val aeCompensationRange: Range<Int> = Range(-12, 12),
+    val aeCompensationStep: Float = 1f / 3f,
+    val activeSensorArray: android.graphics.Rect? = null,
     val minFocusDistance: Float = 10.0f,
     val sensorOrientation: Int = 90,
     val isFrontFacing: Boolean = false,
     val focalLengthMm: Float = 5.4f,
+    val minAperture: Float = 0f,
+    val photoLowLightFpsRange: Range<Int> = Range(7, 30),
     val videoFpsRange: Range<Int> = Range(30, 30),
     val videoFpsRange60: Range<Int>? = null,
     val availableNoiseReductionModes: Set<Int> = emptySet(),
@@ -110,6 +139,8 @@ data class SensorCapabilities(
 
 data class ManualCameraSettings(
     val mode: CaptureMode = CaptureMode.PHOTO_RAW,
+    val photoFormat: PhotoFormat = PhotoFormat.RAW_JPEG,
+    val photoCleanDenoiseEnabled: Boolean = true,
     val shutterAuto: Boolean = true,
     val shutterSpeedNs: Long = 8_333_333L, // 1/120s
     val isoAuto: Boolean = true,

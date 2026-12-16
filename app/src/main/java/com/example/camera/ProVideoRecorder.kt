@@ -168,6 +168,20 @@ class ProVideoRecorder(
                 supportsOpenGate4096x3072 = supportsOpenGate
             )
         }
+
+        /**
+         * Returns the minimum ITU-T H.265 Main-Tier level covering [pixelCount] and [fps]:
+         *  - Open-Gate 4096x3072 (12.58M pixels > Level 5.1's 8.91M cap) -> Level 6.0
+         *  - 4K UHD @ 60fps -> Level 5.2
+         *  - 4K UHD @ 30fps -> Level 5.1
+         */
+        fun selectRequiredHevcLevel(pixelCount: Long, fps: Int): Int {
+            return when {
+                pixelCount > 8_912_896L -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel6
+                fps >= 60 && pixelCount >= 8_000_000L -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel52
+                else -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51
+            }
+        }
     }
 
     data class ActiveSessionInfo(
@@ -231,19 +245,35 @@ class ProVideoRecorder(
         releaseInternal()
 
         val hevcCaps = probeHevcCapabilities()
-        val mimeType = if (hevcCaps.supportsHevc) {
+        var mimeType = if (hevcCaps.supportsHevc) {
             MediaFormat.MIMETYPE_VIDEO_HEVC
         } else {
             MediaFormat.MIMETYPE_VIDEO_AVC
         }
 
-        val configured = createConfiguredVideoEncoder(
-            mimeType = mimeType,
-            hevcCaps = hevcCaps,
-            requestedSize = requestedSize,
-            targetFps = targetFps,
-            use10BitHlgMetadata = use10BitHlgMetadata
-        )
+        val configured = try {
+            createConfiguredVideoEncoder(
+                mimeType = mimeType,
+                hevcCaps = hevcCaps,
+                requestedSize = requestedSize,
+                targetFps = targetFps,
+                use10BitHlgMetadata = use10BitHlgMetadata
+            )
+        } catch (hevcError: Exception) {
+            if (mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC) {
+                Log.w(TAG, "HEVC encoder failed (${hevcError.message}); falling back to H.264 AVC")
+                mimeType = MediaFormat.MIMETYPE_VIDEO_AVC
+                createConfiguredVideoEncoder(
+                    mimeType = mimeType,
+                    hevcCaps = hevcCaps,
+                    requestedSize = requestedSize,
+                    targetFps = targetFps,
+                    use10BitHlgMetadata = false
+                )
+            } else {
+                throw hevcError
+            }
+        }
 
         videoEncoder = configured.codec
         currentSize = configured.size
@@ -261,7 +291,11 @@ class ProVideoRecorder(
 
         // Prepare MediaStore MP4 output (and paired 48kHz uncompressed WAV if PCM_WAV selected)
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val tag = if (flatLogEnabled) "LOG" else "HQ"
+        val tag = when {
+            flatLogEnabled -> "LOG"
+            use10BitHlgMetadata && configured.isMain10 -> "HLG10"
+            else -> "HQ_HDR"
+        }
         val resTag = if (configured.size.width >= 4096) {
             "OG43_${currentFps}P"
         } else {
@@ -487,15 +521,21 @@ class ProVideoRecorder(
         targetFps: Int,
         use10BitHlgMetadata: Boolean
     ): ConfiguredEncoder {
-        // Build ordered fallback candidates starting with exact requested 10-bit HEVC 120 Mbps
+        // Build ordered fallback candidates preserving requested aspect (Open-Gate 4:3 vs 4K 16:9)
+        val isOpenGateRequest = requestedSize.width >= 3000 &&
+            (requestedSize.width.toFloat() / requestedSize.height.toFloat().coerceAtLeast(1f)) < 1.5f
         val candidateSizes = buildList {
             add(requestedSize)
+            if (isOpenGateRequest) {
+                if (requestedSize.width != 3264 || requestedSize.height != 2448) add(Size(3264, 2448))
+                if (requestedSize.width != 2560 || requestedSize.height != 1920) add(Size(2560, 1920))
+            }
             if (requestedSize.width != 3840 || requestedSize.height != 2160) {
                 add(Size(3840, 2160))
             }
             add(Size(1920, 1080))
             add(Size(1280, 720))
-        }
+        }.distinct()
 
         val candidateFps = if (targetFps >= 60) listOf(60, 30) else listOf(30)
 
@@ -549,7 +589,7 @@ class ProVideoRecorder(
                             setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
                             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                            setInteger(MediaFormat.KEY_PRIORITY, 0) // Realtime hardware clock for 4K60
+                            setInteger(MediaFormat.KEY_PRIORITY, 0)
 
                             if (mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC) {
                                 val chosenProfile = if (want10Bit) {
@@ -559,18 +599,18 @@ class ProVideoRecorder(
                                 }
                                 setInteger(MediaFormat.KEY_PROFILE, chosenProfile)
 
-                                // 4K @ 60fps requires HEVC Level 5.2+; 4K @ 30fps fits Level 5.1
-                                val minRequiredLevel = if (fps >= 60 && size.width >= 3840) {
-                                    MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel52
-                                } else {
-                                    MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51
-                                }
-                                val supportedLevel = codecCaps.profileLevels
+                                // Only set KEY_LEVEL when the encoder explicitly advertises a level
+                                // covering the pixel count (4096x3072 = 12.58M > Level 5.1's 8.9M cap -> Level 6.0!).
+                                // Otherwise omit KEY_LEVEL so Snapdragon C2 auto-selects cleanly.
+                                val pixelCount = size.width.toLong() * size.height.toLong()
+                                val minRequiredLevel = selectRequiredHevcLevel(pixelCount, fps)
+                                val matchedLevel = codecCaps.profileLevels
                                     .filter { it.profile == chosenProfile && it.level >= minRequiredLevel }
                                     .minByOrNull { it.level }
                                     ?.level
-                                    ?: minRequiredLevel
-                                setInteger(MediaFormat.KEY_LEVEL, supportedLevel)
+                                if (matchedLevel != null) {
+                                    setInteger(MediaFormat.KEY_LEVEL, matchedLevel)
+                                }
 
                                 if (want10Bit && use10BitHlgMetadata) {
                                     setInteger(
@@ -591,8 +631,6 @@ class ProVideoRecorder(
                                         MediaFormat.COLOR_TRANSFER_SDR_VIDEO
                                     )
                                 }
-                                // Camera2 COLOR_FormatSurface delivers standard Limited Range (16-235) YUV;
-                                // tagging it consistently prevents shadow-level stretching and noise amplification.
                                 setInteger(
                                     MediaFormat.KEY_COLOR_RANGE,
                                     MediaFormat.COLOR_RANGE_LIMITED
@@ -879,13 +917,18 @@ class ProVideoRecorder(
                 if (encodedData != null && bufferInfo.size > 0 && !isConfig) {
                     muxerLock.withLock {
                         var waitSteps = 0
-                        while (!muxerStarted && isRecording.get() && waitSteps < 15) {
+                        while (!muxerStarted && isRecording.get() && waitSteps < 35) {
                             try {
                                 muxerReadyCondition.await(30, TimeUnit.MILLISECONDS)
                             } catch (_: InterruptedException) {
                                 break
                             }
                             waitSteps++
+                        }
+                        // Never drop the initial IDR keyframe if audio encoder is slow to initialize
+                        if (!muxerStarted && videoTrackIndex >= 0) {
+                            audioTrackAbandoned.set(true)
+                            tryStartMuxerLocked()
                         }
                         if (muxerStarted && videoTrackIndex >= 0) {
                             if (firstPtsUs < 0L) {
